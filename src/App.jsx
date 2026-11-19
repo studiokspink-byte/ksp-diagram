@@ -1203,6 +1203,10 @@ export default function App() {
   };
 
   const exportPages = async (format) => {
+    // 書き出し倍率。PDF は A4 横 1120x800 の 4 倍 = 4480x3200（約 400dpi 相当）。
+    // PNG / JPG のファイル出力は容量優先で 3 倍のまま。
+    const PDF_PIXEL_RATIO = 4;
+    const FILE_PIXEL_RATIO = 3;
     if (!reactFlowInstance || !flowRef.current) return;
     setSelectedElement(null); 
 
@@ -1242,7 +1246,7 @@ export default function App() {
 
     let pdf;
     if (format === 'pdf') {
-      pdf = new jsPDF({ orientation: isLandscape ? 'landscape' : 'portrait', unit: 'px', format: [a4Width, a4Height] });
+      pdf = new jsPDF({ orientation: isLandscape ? 'landscape' : 'portrait', unit: 'px', format: [a4Width, a4Height], compress: true });
     }
 
     await new Promise(r => setTimeout(r, 150));
@@ -1260,23 +1264,17 @@ export default function App() {
         await new Promise(res => setTimeout(res, 350)); 
 
         const options = {
-          // pixelRatio: 3 で高解像度キャプチャ
-          width: a4Width, height: a4Height, backgroundColor: '#ffffff', pixelRatio: 3,
+          width: a4Width, height: a4Height, backgroundColor: '#ffffff',
+          pixelRatio: format === 'pdf' ? PDF_PIXEL_RATIO : FILE_PIXEL_RATIO,
           style: { width: `${a4Width}px`, height: `${a4Height}px`, overflow: 'hidden' }
         };
-        // PDFはJPEGで圧縮（品質85%）することでファイルサイズを削減
-        const jpegOptions = { ...options, quality: 0.85 };
 
         try {
-          const dataUrl = await (format === 'pdf'
-            ? toJpeg(flowRef.current, jpegOptions)
-            : format === 'jpeg'
-              ? toJpeg(flowRef.current, options)
-              : toPng(flowRef.current, options));
-          
+          const dataUrl = await (format === 'jpeg' ? toJpeg(flowRef.current, options) : toPng(flowRef.current, options));
+
           if (format === 'pdf') {
             if (pageCount > 0) pdf.addPage();
-            pdf.addImage(dataUrl, 'JPEG', 0, 0, a4Width, a4Height);
+            pdf.addImage(dataUrl, 'PNG', 0, 0, a4Width, a4Height, undefined, 'SLOW');
           } else {
             const link = document.createElement('a');
             link.download = `diagram_page${pageNum}.${format}`;

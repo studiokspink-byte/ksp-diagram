@@ -8,6 +8,7 @@ import CustomEdge from './CustomEdge';
 import CustomConnectionLine from './CustomConnectionLine';
 import { nodeRect } from './geometry';
 import { planConnect, normalizeDeviceHandle } from './connect';
+import { mergePresets, presetKey, presetSlug, toPresetDoc, toPresetRecord } from './presets';
 import { setAltDown, isAltDown, setConnectionFrame, getConnectionFrame } from './connectionState';
 import { jsPDF } from 'jspdf';
 import { toPng, toJpeg } from 'html-to-image';
@@ -266,6 +267,23 @@ export default function App() {
       setCloudProjects(list);
     }, (err) => {
       console.error("Cloud projects listener error:", err);
+    });
+    return () => unsubscribe();
+  }, [user]);
+
+  // 2-b. 機材リスト（共通プリセット）の共有:
+  // クラウドの一覧を購読し、手元のリストと同じ並びでマージする
+  useEffect(() => {
+    if (!user) return;
+    const unsubscribe = onSnapshot(collection(db, 'preset'), (snapshot) => {
+      const cloud = snapshot.docs.map((docSnap) => toPresetRecord({ id: docSnap.id, ...docSnap.data() }));
+      setPresets((prev) => {
+        const merged = mergePresets(prev, cloud);
+        localStorage.setItem('app_presets', JSON.stringify(merged));
+        return merged;
+      });
+    }, (err) => {
+      console.error("Cloud presets listener error:", err);
     });
     return () => unsubscribe();
   }, [user]);
@@ -1345,18 +1363,53 @@ export default function App() {
     return groups;
   }, [presets, genres]);
 
+  // 共通プリセット（機材リスト）をクラウドへ反映する
+  const syncPresetToCloud = async (preset, removedId) => {
+    if (!user) return;
+    try {
+      if (removedId && removedId !== presetSlug(preset)) {
+        await deleteDoc(doc(db, 'preset', removedId));
+      }
+      await setDoc(doc(db, 'preset', presetSlug(preset)), {
+        ...toPresetDoc(preset),
+        updatedAt: serverTimestamp(),
+        updatedBy: user.email || user.uid,
+      }, { merge: true });
+    } catch (e) {
+      console.warn("Failed to sync preset to Firestore:", e);
+    }
+  };
+
   const handleSavePreset = (isUpdate = false) => {
     if (!model) return alert("機材名を入力してください");
-    const newPreset = { maker, genre, model, inputs, outputs }; let newPresets = [...presets];
-    if (isUpdate && selectedPresetIndex !== "") { newPresets[Number(selectedPresetIndex)] = newPreset; alert("プリセットを更新しました！"); } 
-    else { newPresets.push(newPreset); alert("新規プリセットとして保存しました！"); }
+    const newPreset = { maker, genre, model, inputs, outputs, id: presetSlug({ maker, genre, model }) };
+    let newPresets = [...presets];
+    let removedId = null;
+    if (isUpdate && selectedPresetIndex !== "") {
+      const prev = presets[Number(selectedPresetIndex)];
+      if (prev && prev.id && prev.id !== newPreset.id) removedId = prev.id;
+      newPresets[Number(selectedPresetIndex)] = newPreset;
+      alert("プリセットを更新しました！");
+    } else {
+      // 同じ機材（メーカー＋カテゴリ＋機材名）が既にあれば置き換える
+      const sameIndex = newPresets.findIndex((p) => presetKey(p) === presetKey(newPreset));
+      if (sameIndex >= 0) newPresets[sameIndex] = { ...newPresets[sameIndex], ...newPreset };
+      else newPresets.push(newPreset);
+      alert("新規プリセットとして保存しました！");
+    }
     setPresets(newPresets); localStorage.setItem('app_presets', JSON.stringify(newPresets));
+    syncPresetToCloud(newPreset, removedId);
   };
 
   const handleDeletePreset = () => {
     if (selectedPresetIndex === "") return; if (!window.confirm("このプリセットを削除してもよろしいですか？")) return;
+    const target = presets[Number(selectedPresetIndex)];
     const newPresets = presets.filter((_, i) => i !== Number(selectedPresetIndex));
-    setPresets(newPresets); localStorage.setItem('app_presets', JSON.stringify(newPresets)); setMaker(''); setModel(''); setSelectedPresetIndex(''); alert("プリセットを削除しました");
+    setPresets(newPresets); localStorage.setItem('app_presets', JSON.stringify(newPresets));
+    if (user && target && target.id) {
+      deleteDoc(doc(db, 'preset', target.id)).catch((e) => console.warn("Failed to delete shared preset:", e));
+    }
+    setMaker(''); setModel(''); setSelectedPresetIndex(''); alert("プリセットを削除しました");
   };
 
   const handlePresetSelect = (e) => {

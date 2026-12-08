@@ -2,11 +2,14 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // 認証済みかつ指定ドメイン（@${COMPANY_DOMAIN}）のユーザーか判定する関数
+    // 認証済みで、社内ドメイン（@studio-ksp.com）または個別許可アドレスのユーザーか判定する関数
     function isCompanyUser() {
-      return request.auth != null 
+      return request.auth != null
           && request.auth.token.email != null
-          && request.auth.token.email.endsWith('@${COMPANY_DOMAIN}');
+          && (
+               request.auth.token.email.matches('.*@studio-ksp\\.com$')
+            || request.auth.token.email in ['watershed.heritage@gmail.com']
+          );
     }
 
     // 共有図面データ: drawing/{drawingId}

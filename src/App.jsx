@@ -8,6 +8,7 @@ import CustomEdge from './CustomEdge';
 import CustomConnectionLine from './CustomConnectionLine';
 import { nodeRect } from './geometry';
 import { planConnect, normalizeDeviceHandle } from './connect';
+import { buildPlan, toFlow, summarizePlan, EVENT_PRESETS } from './autoplan';
 import {
   collectGenres,
   collectTerminalTypes,
@@ -158,6 +159,10 @@ export default function App() {
   const [showTerminalManager, setShowTerminalManager] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
   const [showWindow, setShowWindow] = useState(false);
+  // 自動構成（条件 → 機材選定 → 配線 → 配置）
+  const [showAutoModal, setShowAutoModal] = useState(false);
+  const [autoReq, setAutoReq] = useState({ event: 'streaming', cameras: 2, players: 1, monitors: 1, record: true });
+  const [autoPlan, setAutoPlan] = useState(null);
   const [menu, setMenu] = useState(null); 
   const fileInputRef = useRef(null);
   const presetFileInputRef = useRef(null);
@@ -1400,6 +1405,41 @@ export default function App() {
     takeSnapshot(); setNodes((nds) => [...nds, ...newNodes]); setShowWindow(false); setGenerateCount(1);
   };
 
+  // 条件から機材を選び、配線と配置まで作る（プレビューの計算）
+  const handleAutoCalculate = () => {
+    setAutoPlan(buildPlan({ presets, requirements: autoReq, pageWidth: isLandscape ? 1120 : 800 }));
+  };
+
+  // 生成した構成を図面に反映する。今の図面は「戻す」で復元できる
+  const handleAutoApply = () => {
+    if (!autoPlan || autoPlan.devices.length === 0) return;
+    takeSnapshot();
+    const flow = toFlow(autoPlan, {
+      edgeType: 'custom',
+      showArrow,
+      idPrefix: `auto-${Date.now().toString(36)}`,
+    });
+    setNodes(flow.nodes);
+    setEdges(flow.edges);
+    // 生成した図が画面に収まるように表示を合わせる（描画後に実行）
+    if (reactFlowInstance) {
+      window.setTimeout(() => {
+        try {
+          reactFlowInstance.fitView({ padding: 0.25, duration: 300 });
+        } catch (e) {
+          console.error('fitView failed:', e);
+        }
+      }, 60);
+    }
+    // 共有中の図面を上書きしないよう、新しい図面として開き直す
+    setActiveDrawingId(null);
+    setCurrentProjectName('');
+    setAutoPlan(null);
+    setShowAutoModal(false);
+  };
+
+  const autoSummary = useMemo(() => summarizePlan(autoPlan), [autoPlan]);
+
   const groupedPresets = useMemo(() => {
     const groups = {};
     genres.forEach(g => {
@@ -1649,6 +1689,7 @@ export default function App() {
           </div>
         )}
         <button onClick={() => { setShowWindow(true); setSelectedPresetIndex(''); setShowGenreManager(false); setShowTerminalManager(false); }} style={{ padding: '6px 12px', cursor: 'pointer', background: '#007bff', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold' }}>＋ 機材追加</button>
+        <button onClick={() => { setShowAutoModal(true); setAutoPlan(null); }} style={{ padding: '6px 12px', cursor: 'pointer', background: '#6f42c1', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold' }}>🤖 自動構成</button>
         <div style={{ width: '1px', height: '24px', background: '#ccc', margin: '0 4px' }} />
         <button onClick={() => addShape('rect')} style={{ padding: '6px 10px', cursor: 'pointer', background: '#f8f9fa', color: '#333', border: '1px solid #ccc', borderRadius: '4px', fontSize: '12px' }}>▭ 長方形</button>
         <button onClick={() => addShape('square')} style={{ padding: '6px 10px', cursor: 'pointer', background: '#f8f9fa', color: '#333', border: '1px solid #ccc', borderRadius: '4px', fontSize: '12px' }}>□ 正方形</button>
@@ -2174,6 +2215,85 @@ export default function App() {
               <button onClick={handleCreateDevice} style={{ background: '#28a745', color: 'white', border: 'none', padding: '8px 20px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>生成</button>
               <button onClick={() => setShowWindow(false)} style={{ padding: '8px 12px', cursor: 'pointer' }}>閉じる</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showAutoModal && (
+        <div className="no-print" style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', background: 'white', padding: '20px', borderRadius: '8px', boxShadow: '0 0 20px rgba(0,0,0,0.3)', zIndex: 20, width: '460px', maxHeight: '85vh', overflowY: 'auto' }}>
+          <h3 style={{ marginTop: 0 }}>🤖 自動構成</h3>
+          <p style={{ fontSize: '12px', color: '#555', marginTop: 0, lineHeight: 1.6 }}>
+            用途と台数を入れると、機材リストから該当する機材を選び、端子の形状が合う組み合わせで配線して図面に並べます。
+          </p>
+
+          <label style={{ display: 'block', fontSize: '12px', marginBottom: '10px' }}>
+            用途
+            <select
+              value={autoReq.event}
+              onChange={(e) => {
+                const nextEvent = EVENT_PRESETS.find((item) => item.value === e.target.value);
+                setAutoReq({ ...autoReq, event: e.target.value, ...(nextEvent ? nextEvent.defaults : {}) });
+                setAutoPlan(null);
+              }}
+              style={{ width: '100%', padding: '6px', marginTop: '4px' }}
+            >
+              {EVENT_PRESETS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
+
+          <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+            <label style={{ flex: 1, fontSize: '12px' }}>
+              カメラ台数
+              <input type="number" min="0" max="24" value={autoReq.cameras} onChange={(e) => { setAutoReq({ ...autoReq, cameras: Number(e.target.value) }); setAutoPlan(null); }} style={{ width: '100%', padding: '6px', marginTop: '4px' }} />
+            </label>
+            <label style={{ flex: 1, fontSize: '12px' }}>
+              PC・プレーヤー台数
+              <input type="number" min="0" max="24" value={autoReq.players} onChange={(e) => { setAutoReq({ ...autoReq, players: Number(e.target.value) }); setAutoPlan(null); }} style={{ width: '100%', padding: '6px', marginTop: '4px' }} />
+            </label>
+            <label style={{ flex: 1, fontSize: '12px' }}>
+              モニター台数
+              <input type="number" min="0" max="24" value={autoReq.monitors} onChange={(e) => { setAutoReq({ ...autoReq, monitors: Number(e.target.value) }); setAutoPlan(null); }} style={{ width: '100%', padding: '6px', marginTop: '4px' }} />
+            </label>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', marginBottom: '12px' }}>
+            <input type="checkbox" checked={autoReq.record} onChange={(e) => { setAutoReq({ ...autoReq, record: e.target.checked }); setAutoPlan(null); }} />
+            録画する（レコーダーを 1 台追加）
+          </label>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', borderTop: '1px solid #eee', paddingTop: '12px' }}>
+            <button onClick={handleAutoCalculate} style={{ background: '#6f42c1', color: 'white', border: 'none', padding: '8px 18px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>構成を計算</button>
+            {autoPlan && (
+              <span style={{ fontSize: '11px', color: '#666' }}>機材 {autoPlan.devices.length} 台 / 配線 {autoPlan.links.length} 本</span>
+            )}
+          </div>
+
+          {autoPlan && (
+            <div style={{ marginTop: '12px' }}>
+              <div style={{ background: '#f8f8f8', padding: '10px', borderRadius: '5px', fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                {autoSummary.length === 0 && <div style={{ color: '#888' }}>選べる機材がありません。先に機材を登録してください。</div>}
+                {autoSummary.map((row) => (
+                  <div key={`${row.label}-${row.name}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                    <span style={{ color: '#555' }}>{row.label}</span>
+                    <span style={{ fontWeight: 'bold' }}>{row.name} × {row.count}</span>
+                  </div>
+                ))}
+              </div>
+              {autoPlan.warnings.length > 0 && (
+                <ul style={{ margin: '10px 0 0 0', padding: '10px 10px 10px 26px', background: '#fff3cd', borderRadius: '5px', fontSize: '11px', color: '#856404', lineHeight: 1.6 }}>
+                  {autoPlan.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
+            <button onClick={() => { setShowAutoModal(false); setAutoPlan(null); }} style={{ padding: '8px 12px', cursor: 'pointer' }}>閉じる</button>
+            <button
+              onClick={handleAutoApply}
+              disabled={!autoPlan || autoPlan.devices.length === 0}
+              style={{ background: autoPlan && autoPlan.devices.length > 0 ? '#28a745' : '#ccc', color: 'white', border: 'none', padding: '8px 20px', borderRadius: '4px', cursor: autoPlan && autoPlan.devices.length > 0 ? 'pointer' : 'default', fontWeight: 'bold' }}
+            >図面に反映</button>
           </div>
         </div>
       )}

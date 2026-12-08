@@ -166,10 +166,13 @@ export default function DeviceNode({ id, data, selected, style }) {
           style={{
             ...handleBase,
             opacity: 0,
+            // 見えない source ハンドルが可視の target ハンドルの真上に重なるため、
+            // ポート点へ正確にドロップすると吸着先がこちらになる。
+            // 終点としても受けられるようにし、保存時に target 側の id へ正規化する（App.onConnect）。
             ...(isInput ? {} : { left: 'auto', right: 0, transform: 'translate(50%, -50%)' }),
           }}
           isConnectableStart={true}
-          isConnectableEnd={false}
+          isConnectableEnd={true}
         />
         {label}
       </div>

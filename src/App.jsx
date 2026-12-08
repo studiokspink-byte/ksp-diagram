@@ -7,7 +7,7 @@ import ShapeNode from './ShapeNode';
 import CustomEdge from './CustomEdge';
 import CustomConnectionLine from './CustomConnectionLine';
 import { nodeRect } from './geometry';
-import { planConnect } from './connect';
+import { planConnect, normalizeDeviceHandle } from './connect';
 import { setAltDown, isAltDown, setConnectionFrame, getConnectionFrame } from './connectionState';
 import { jsPDF } from 'jspdf';
 import { toPng, toJpeg } from 'html-to-image';
@@ -816,11 +816,16 @@ export default function App() {
     const targetNode = reactFlowInstance ? reactFlowInstance.getNode(params.target) : null;
     const start = connectStartRef.current;
 
+    // 機材のポートは可視/不可視の 2 ハンドルが重なるため、吸着した側に関係なく
+    // 始点は `-s-`、終点は `-t-` の ID に揃えて保存する（重複判定もこの ID で効く）。
+    const sourceHandle = normalizeDeviceHandle(sourceNode && sourceNode.type, params.sourceHandle, 'source');
+    const targetHandle = normalizeDeviceHandle(targetNode && targetNode.type, params.targetHandle, 'target');
+
     const { sourceAnchor, targetAnchor } = planConnect({
       sourceType: sourceNode && sourceNode.type,
       targetType: targetNode && targetNode.type,
-      sourceHandle: params.sourceHandle,
-      targetHandle: params.targetHandle,
+      sourceHandle,
+      targetHandle,
       sourceRect: nodeRect(sourceNode),
       targetRect: nodeRect(targetNode),
       sourceShapeType: sourceNode && sourceNode.data && sourceNode.data.shapeType,
@@ -845,6 +850,8 @@ export default function App() {
 
     const newEdge = {
       ...params,
+      sourceHandle,
+      targetHandle,
       type: edgeType,
       ...(Object.keys(edgeData).length > 0 ? { data: edgeData } : {}),
       style: { stroke: '#888888', strokeWidth: 1.5 },
@@ -862,8 +869,8 @@ export default function App() {
         (e) =>
           e.source === params.source &&
           e.target === params.target &&
-          e.sourceHandle === params.sourceHandle &&
-          e.targetHandle === params.targetHandle &&
+          e.sourceHandle === sourceHandle &&
+          e.targetHandle === targetHandle &&
           sameAnchor(e.data && e.data.sourceAnchor, edgeData.sourceAnchor) &&
           sameAnchor(e.data && e.data.targetAnchor, edgeData.targetAnchor)
       );

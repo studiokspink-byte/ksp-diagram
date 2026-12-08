@@ -5,6 +5,7 @@ import {
   axisAlongSide,
   planConnect,
   edgeEndpoints,
+  normalizeDeviceHandle,
 } from './connect';
 
 describe('parseShapeHandle', () => {
@@ -278,5 +279,20 @@ describe('planConnect source anchoring', () => {
     });
     // Alt はアンカー後の実座標（190）に合わせる
     expect(targetRect.y + targetRect.h * aligned.targetAnchor.t).toBeCloseTo(190, 6);
+  });
+});
+
+describe('normalizeDeviceHandle', () => {
+  it('forces the saved id to match the connection role', () => {
+    expect(normalizeDeviceHandle('device', 'in-s-0', 'target')).toBe('in-t-0');
+    expect(normalizeDeviceHandle('device', 'out-t-2', 'source')).toBe('out-s-2');
+  });
+
+  it('leaves canonical ids and other node types untouched', () => {
+    expect(normalizeDeviceHandle('device', 'in-t-1', 'target')).toBe('in-t-1');
+    expect(normalizeDeviceHandle('device', 'out-s-1', 'source')).toBe('out-s-1');
+    expect(normalizeDeviceHandle('shape', 'side-left-source', 'target')).toBe('side-left-source');
+    expect(normalizeDeviceHandle('relay', 'tl', 'target')).toBe('tl');
+    expect(normalizeDeviceHandle('device', null, 'target')).toBe(null);
   });
 });

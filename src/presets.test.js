@@ -73,3 +73,34 @@ describe('records', () => {
     expect(payload.model).toBe('A');
   });
 });
+
+import { collectGenres, collectTerminalTypes, unseenValues } from './presets';
+
+describe('taxonomy helpers', () => {
+  const list = [
+    { maker: 'Sony', genre: 'Camera', model: 'FX6', inputs: [{ type: 'SDI', count: 2 }], outputs: [{ type: 'HDMI', count: 1 }] },
+    { maker: 'Sony', genre: 'Camera', model: 'FX3', inputs: [{ type: 'SDI', count: 1 }], outputs: [{ type: 'HDMI', count: 1 }] },
+    { maker: 'Yamaha', genre: 'Audio Mixer', model: 'DM7', inputs: [{ type: 'Dante', count: 64 }], outputs: [] },
+  ];
+
+  it('collects unique genres in order', () => {
+    expect(collectGenres(list)).toEqual(['Camera', 'Audio Mixer']);
+  });
+
+  it('collects unique terminal types from inputs and outputs', () => {
+    expect(collectTerminalTypes(list)).toEqual(['SDI', 'HDMI', 'Dante']);
+  });
+
+  it('ignores blank values', () => {
+    expect(collectGenres([{ genre: '  ' }, { genre: null }])).toEqual([]);
+    expect(collectTerminalTypes([{ inputs: [{ type: '' }], outputs: [{ type: null }] }])).toEqual([]);
+  });
+
+  it('returns only values not already known, ignoring case and spaces', () => {
+    expect(unseenValues(['Camera', 'hdmi'], [' camera ', 'HDMI ', 'NDI', 'ndi'])).toEqual(['NDI']);
+  });
+
+  it('creates no duplicates within the incoming list', () => {
+    expect(unseenValues([], ['Dante', 'dante', 'DANTE'])).toEqual(['Dante']);
+  });
+});

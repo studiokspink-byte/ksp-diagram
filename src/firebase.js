@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { isAllowedEmail, parseAllowlist, describePolicy } from './authz';
 import { 
   getAuth, 
   GoogleAuthProvider, 
@@ -29,8 +30,9 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-// 会社ドメイン設定（環境変数またはプレースホルダー）
+// 会社ドメインと個別許可アドレス（環境変数またはプレースホルダー）
 export const COMPANY_DOMAIN = import.meta.env.VITE_COMPANY_DOMAIN || "${COMPANY_DOMAIN}";
+export const ALLOWED_EMAILS = parseAllowlist(import.meta.env.VITE_ALLOWED_EMAILS || "");
 
 // Firebase Appの初期化
 const app = initializeApp(firebaseConfig);
@@ -38,26 +40,25 @@ export const auth = getAuth(app);
 export const db = getFirestore(app);
 
 // Google 認証プロバイダ
+// 許可判定はサインイン後にメールアドレスで行う（hd は Workspace 以外では効かず、
+// 指定するとアカウント選択の挙動も変わるため使わない）。
 const googleProvider = new GoogleAuthProvider();
-// hd (hosted domain) クレーム指定による会社ドメイン制限
-if (COMPANY_DOMAIN && COMPANY_DOMAIN !== "${COMPANY_DOMAIN}") {
-  googleProvider.setCustomParameters({
-    hd: COMPANY_DOMAIN
-  });
-}
 
 /**
  * ユーザーのメールアドレスが許可された会社ドメインか検証
  */
 export const isValidCompanyUser = (user) => {
   if (!user || !user.email) return false;
-  if (!COMPANY_DOMAIN || COMPANY_DOMAIN === "${COMPANY_DOMAIN}") {
-    // ドメイン未設定時は全通過（またはドメイン検証スキップ可能）
-    return true;
-  }
-  const domain = COMPANY_DOMAIN.startsWith('@') ? COMPANY_DOMAIN.slice(1) : COMPANY_DOMAIN;
-  return user.email.endsWith(`@${domain}`);
+  const domain = COMPANY_DOMAIN === "${COMPANY_DOMAIN}" ? '' : COMPANY_DOMAIN;
+  return isAllowedEmail(user.email, { domain, allowlist: ALLOWED_EMAILS });
 };
+
+/** 拒否メッセージに出す許可条件の説明 */
+export const describePolicyForUser = () =>
+  describePolicy({
+    domain: COMPANY_DOMAIN === "${COMPANY_DOMAIN}" ? '' : COMPANY_DOMAIN,
+    allowlist: ALLOWED_EMAILS,
+  });
 
 /**
  * Google ログイン実行（ドメイン検証付き）
@@ -68,9 +69,8 @@ export const signInWithGoogle = async () => {
     const user = result.user;
 
     if (!isValidCompanyUser(user)) {
-      const expectedDomain = COMPANY_DOMAIN.startsWith('@') ? COMPANY_DOMAIN : `@${COMPANY_DOMAIN}`;
       await firebaseSignOut(auth);
-      throw new Error(`アクセスが拒否されました。このシステムは ${expectedDomain} ドメインのアカウントのみ使用可能です。`);
+      throw new Error(`アクセスが拒否されました。このシステムは ${describePolicyForUser()} のみ使用可能です。`);
     }
     return user;
   } catch (error) {

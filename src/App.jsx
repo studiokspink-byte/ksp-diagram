@@ -12,7 +12,7 @@ import { setAltDown, isAltDown, setConnectionFrame, getConnectionFrame } from '.
 import { jsPDF } from 'jspdf';
 import { toPng, toJpeg } from 'html-to-image';
 import { 
-  auth, db, COMPANY_DOMAIN, isValidCompanyUser, signInWithGoogle, signOutUser,
+  auth, db, describePolicyForUser, isValidCompanyUser, signInWithGoogle, signOutUser,
   doc, setDoc, getDoc, getDocs, deleteDoc, collection, onSnapshot, writeBatch, serverTimestamp
 } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -225,8 +225,7 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         if (!isValidCompanyUser(currentUser)) {
-          const expectedDomain = COMPANY_DOMAIN.startsWith('@') ? COMPANY_DOMAIN : `@${COMPANY_DOMAIN}`;
-          setAuthError(`アクセスが拒否されました。${expectedDomain} ドメイン以外のアカウントはログインできません。`);
+          setAuthError(`アクセスが拒否されました。${describePolicyForUser()} 以外のアカウントはログインできません。`);
           setUser(null);
           await signOutUser();
         } else {

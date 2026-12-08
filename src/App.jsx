@@ -8,7 +8,16 @@ import CustomEdge from './CustomEdge';
 import CustomConnectionLine from './CustomConnectionLine';
 import { nodeRect } from './geometry';
 import { planConnect, normalizeDeviceHandle } from './connect';
-import { mergePresets, presetKey, presetSlug, toPresetDoc, toPresetRecord } from './presets';
+import {
+  collectGenres,
+  collectTerminalTypes,
+  mergePresets,
+  presetKey,
+  presetSlug,
+  toPresetDoc,
+  toPresetRecord,
+  unseenValues,
+} from './presets';
 import { setAltDown, isAltDown, setConnectionFrame, getConnectionFrame } from './connectionState';
 import { jsPDF } from 'jspdf';
 import { toPng, toJpeg } from 'html-to-image';
@@ -221,6 +230,45 @@ export default function App() {
     };
   }, []);
 
+  // ユーザー設定（カテゴリ・端子形状など）をクラウドへ保存する
+  const saveUserPref = useCallback(async (key, value) => {
+    if (!user) return;
+    try {
+      await setDoc(doc(db, 'user', user.uid, 'prefs', key), {
+        schemaVersion: 1,
+        key,
+        value,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (e) {
+      console.warn(`Failed to save pref ${key}:`, e);
+    }
+  }, [user]);
+
+  // 取り込んだ機材に含まれる未知のカテゴリ・端子形状を一覧へ追加する
+  // （CSV インポートや、他の人が追加した共通プリセットの取り込みで使う）
+  const registerTaxonomy = useCallback((incomingPresets = []) => {
+    if (!incomingPresets.length) return;
+    const incomingGenres = collectGenres(incomingPresets);
+    const incomingTerminals = collectTerminalTypes(incomingPresets);
+    setGenres((prev) => {
+      const added = unseenValues(prev, incomingGenres);
+      if (added.length === 0) return prev;
+      const next = [...prev, ...added];
+      localStorage.setItem('app_genres', JSON.stringify(next));
+      saveUserPref('genres', next);
+      return next;
+    });
+    setTerminalTypes((prev) => {
+      const added = unseenValues(prev, incomingTerminals);
+      if (added.length === 0) return prev;
+      const next = [...prev, ...added];
+      localStorage.setItem('app_terminal_types', JSON.stringify(next));
+      saveUserPref('terminalTypes', next);
+      return next;
+    });
+  }, [saveUserPref]);
+
   // 1. Firebase Auth 認証状態の監視 & ドメイン検証
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -277,6 +325,7 @@ export default function App() {
     if (!user) return;
     const unsubscribe = onSnapshot(collection(db, 'preset'), (snapshot) => {
       const cloud = snapshot.docs.map((docSnap) => toPresetRecord({ id: docSnap.id, ...docSnap.data() }));
+      registerTaxonomy(cloud);
       setPresets((prev) => {
         const merged = mergePresets(prev, cloud);
         localStorage.setItem('app_presets', JSON.stringify(merged));
@@ -286,7 +335,7 @@ export default function App() {
       console.error("Cloud presets listener error:", err);
     });
     return () => unsubscribe();
-  }, [user]);
+  }, [user, registerTaxonomy]);
 
   // 3. リアルタイム共同編集: 選択中の drawingId の onSnapshot 受信
   useEffect(() => {
@@ -1506,9 +1555,10 @@ export default function App() {
           `${newPresets.length}\u4ef6\u306e\u30d7\u30ea\u30bb\u30c3\u30c8\u304c\u898b\u3064\u304b\u308a\u307e\u3057\u305f\u3002\n\n` +
           '\u300cOK\u300d \u2192 \u73fe\u5728\u306e\u30d7\u30ea\u30bb\u30c3\u30c8\u306b\u8ffd\u52a0\n\u300c\u30ad\u30e3\u30f3\u30bb\u30eb\u300d \u2192 \u73fe\u5728\u306e\u30d7\u30ea\u30bb\u30c3\u30c8\u3092\u5168\u3066\u7f6e\u304d\u63db\u3048'
         );
-        const merged = doMerge ? [...presets, ...newPresets] : newPresets;
+        const merged = doMerge ? mergePresets(presets, newPresets) : newPresets;
         setPresets(merged);
         localStorage.setItem('app_presets', JSON.stringify(merged));
+        registerTaxonomy(newPresets);
         alert(`${newPresets.length}\u4ef6\u306e\u30d7\u30ea\u30bb\u30c3\u30c8\u3092\u30a4\u30f3\u30dd\u30fc\u30c8\u3057\u307e\u3057\u305f\u3002`);
       } catch (err) {
         alert('\u30d5\u30a1\u30a4\u30eb\u306e\u8aad\u307f\u8fbc\u307f\u306b\u5931\u6557\u3057\u307e\u3057\u305f\u3002');

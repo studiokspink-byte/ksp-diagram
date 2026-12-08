@@ -64,3 +64,43 @@ export const toPresetDoc = (preset = {}) => ({
   inputs: preset.inputs || [],
   outputs: preset.outputs || [],
 });
+
+/** プリセット群に含まれるカテゴリ（ジャンル）の一覧 */
+export const collectGenres = (presets = []) => {
+  const found = new Set();
+  for (const preset of presets) {
+    const genre = String(preset.genre || '').trim();
+    if (genre) found.add(genre);
+  }
+  return [...found];
+};
+
+/** プリセット群に含まれる端子形状（入出力の端子名）の一覧 */
+export const collectTerminalTypes = (presets = []) => {
+  const found = new Set();
+  for (const preset of presets) {
+    const terminals = [...(preset.inputs || []), ...(preset.outputs || [])];
+    for (const terminal of terminals) {
+      const type = String((terminal && terminal.type) || '').trim();
+      if (type) found.add(type);
+    }
+  }
+  return [...found];
+};
+
+/**
+ * 既存の一覧に無い値だけを返す（大文字小文字・前後空白の違いは同じものとみなす）。
+ * 返す値は取り込んだ側の表記をそのまま使う。
+ */
+export const unseenValues = (current = [], incoming = []) => {
+  const known = new Set(current.map((value) => String(value).trim().toLowerCase()));
+  const added = [];
+  for (const value of incoming) {
+    const text = String(value).trim();
+    const key = text.toLowerCase();
+    if (!key || known.has(key)) continue;
+    known.add(key);
+    added.push(text);
+  }
+  return added;
+};

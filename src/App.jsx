@@ -7,7 +7,7 @@ import ShapeNode from './ShapeNode';
 import CustomEdge from './CustomEdge';
 import CustomConnectionLine from './CustomConnectionLine';
 import { nodeRect } from './geometry';
-import { planConnect } from './connect';
+import { planConnect, normalizeDeviceHandle } from './connect';
 import { setAltDown, isAltDown, setConnectionFrame, getConnectionFrame } from './connectionState';
 import { jsPDF } from 'jspdf';
 import { toPng, toJpeg } from 'html-to-image';
@@ -816,11 +816,16 @@ export default function App() {
     const targetNode = reactFlowInstance ? reactFlowInstance.getNode(params.target) : null;
     const start = connectStartRef.current;
 
+    // 機材のポートは可視/不可視の 2 ハンドルが重なるため、吸着した側に関係なく
+    // 始点は `-s-`、終点は `-t-` の ID に揃えて保存する（重複判定もこの ID で効く）。
+    const sourceHandle = normalizeDeviceHandle(sourceNode && sourceNode.type, params.sourceHandle, 'source');
+    const targetHandle = normalizeDeviceHandle(targetNode && targetNode.type, params.targetHandle, 'target');
+
     const { sourceAnchor, targetAnchor } = planConnect({
       sourceType: sourceNode && sourceNode.type,
       targetType: targetNode && targetNode.type,
-      sourceHandle: params.sourceHandle,
-      targetHandle: params.targetHandle,
+      sourceHandle,
+      targetHandle,
       sourceRect: nodeRect(sourceNode),
       targetRect: nodeRect(targetNode),
       sourceShapeType: sourceNode && sourceNode.data && sourceNode.data.shapeType,
@@ -845,6 +850,8 @@ export default function App() {
 
     const newEdge = {
       ...params,
+      sourceHandle,
+      targetHandle,
       type: edgeType,
       ...(Object.keys(edgeData).length > 0 ? { data: edgeData } : {}),
       style: { stroke: '#888888', strokeWidth: 1.5 },
@@ -862,8 +869,8 @@ export default function App() {
         (e) =>
           e.source === params.source &&
           e.target === params.target &&
-          e.sourceHandle === params.sourceHandle &&
-          e.targetHandle === params.targetHandle &&
+          e.sourceHandle === sourceHandle &&
+          e.targetHandle === targetHandle &&
           sameAnchor(e.data && e.data.sourceAnchor, edgeData.sourceAnchor) &&
           sameAnchor(e.data && e.data.targetAnchor, edgeData.targetAnchor)
       );
@@ -1203,6 +1210,10 @@ export default function App() {
   };
 
   const exportPages = async (format) => {
+    // 書き出し倍率。PDF は A4 横 1120x800 の 4 倍 = 4480x3200（約 400dpi 相当）。
+    // PNG / JPG のファイル出力は容量優先で 3 倍のまま。
+    const PDF_PIXEL_RATIO = 4;
+    const FILE_PIXEL_RATIO = 3;
     if (!reactFlowInstance || !flowRef.current) return;
     setSelectedElement(null); 
 
@@ -1242,7 +1253,7 @@ export default function App() {
 
     let pdf;
     if (format === 'pdf') {
-      pdf = new jsPDF({ orientation: isLandscape ? 'landscape' : 'portrait', unit: 'px', format: [a4Width, a4Height] });
+      pdf = new jsPDF({ orientation: isLandscape ? 'landscape' : 'portrait', unit: 'px', format: [a4Width, a4Height], compress: true });
     }
 
     await new Promise(r => setTimeout(r, 150));
@@ -1260,23 +1271,17 @@ export default function App() {
         await new Promise(res => setTimeout(res, 350)); 
 
         const options = {
-          // pixelRatio: 3 で高解像度キャプチャ
-          width: a4Width, height: a4Height, backgroundColor: '#ffffff', pixelRatio: 3,
+          width: a4Width, height: a4Height, backgroundColor: '#ffffff',
+          pixelRatio: format === 'pdf' ? PDF_PIXEL_RATIO : FILE_PIXEL_RATIO,
           style: { width: `${a4Width}px`, height: `${a4Height}px`, overflow: 'hidden' }
         };
-        // PDFはJPEGで圧縮（品質85%）することでファイルサイズを削減
-        const jpegOptions = { ...options, quality: 0.85 };
 
         try {
-          const dataUrl = await (format === 'pdf'
-            ? toJpeg(flowRef.current, jpegOptions)
-            : format === 'jpeg'
-              ? toJpeg(flowRef.current, options)
-              : toPng(flowRef.current, options));
-          
+          const dataUrl = await (format === 'jpeg' ? toJpeg(flowRef.current, options) : toPng(flowRef.current, options));
+
           if (format === 'pdf') {
             if (pageCount > 0) pdf.addPage();
-            pdf.addImage(dataUrl, 'JPEG', 0, 0, a4Width, a4Height);
+            pdf.addImage(dataUrl, 'PNG', 0, 0, a4Width, a4Height, undefined, 'SLOW');
           } else {
             const link = document.createElement('a');
             link.download = `diagram_page${pageNum}.${format}`;
@@ -1495,7 +1500,7 @@ export default function App() {
   }, [nodes, genreColors]);
 
   return (
-    <div style={{ width: '100vw', height: '100vh', position: 'relative', backgroundColor: '#e4e6e8', display: 'flex' }}>
+    <div style={{ width: '100%', height: '100vh', position: 'relative', backgroundColor: '#e4e6e8', display: 'flex' }}>
       
       <div className="no-print" style={{ position: 'absolute', top: 15, left: 15, zIndex: 10, display: 'flex', gap: '8px', alignItems: 'center', background: '#ffffff', padding: '8px 12px', borderRadius: '8px', boxShadow: '0 2px 8px rgba(0,0,0,0.15)', flexWrap: 'wrap', maxWidth: 'calc(100vw - 300px)' }}>
         {/* Google 認証・ユーザー情報 */}
@@ -1569,7 +1574,7 @@ export default function App() {
 
 
       {selectedElement && (
-        <div className="no-print" style={{ position: 'absolute', top: 15, right: 15, zIndex: 10, width: '250px', background: '#fff', padding: '15px', borderRadius: '8px', boxShadow: '0 2px 15px rgba(0,0,0,0.2)', maxHeight: '90vh', overflowY: 'auto' }}>
+        <div className="no-print" style={{ position: 'fixed', top: 15, right: 15, zIndex: 20, width: '250px', background: '#fff', padding: '15px', borderRadius: '8px', boxShadow: '0 2px 15px rgba(0,0,0,0.2)', maxHeight: 'calc(100vh - 30px)', overflowY: 'auto' }}>
           <h4 style={{ marginTop: 0, borderBottom: '2px solid #007bff', paddingBottom: '5px' }}>プロパティ編集</h4>
           
           {selectedElement.type === 'node' && selectedElement.data.type === 'device' && (
@@ -1605,6 +1610,7 @@ export default function App() {
                   {fontFamilies.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
                 </select>
               </label>
+              <label style={{ fontSize: '12px' }}>コメント（図形の下に表示）: <textarea style={{ width: '100%', minHeight: '60px' }} onFocus={takeSnapshot} value={selectedElement.data.data.comment || ''} onChange={e => updateElementData({ comment: e.target.value })} placeholder="メモを記入..." /></label>
             </div>
           )}
 
@@ -1731,7 +1737,7 @@ export default function App() {
       )}
 
       {!selectedElement && (
-        <div className="no-print" style={{ position: 'absolute', top: 15, right: 15, zIndex: 10, width: '250px', background: '#fff', padding: '15px', borderRadius: '8px', boxShadow: '0 2px 15px rgba(0,0,0,0.15)', maxHeight: '90vh', overflowY: 'auto' }}>
+        <div className="no-print" style={{ position: 'fixed', top: 15, right: 15, zIndex: 20, width: '250px', background: '#fff', padding: '15px', borderRadius: '8px', boxShadow: '0 2px 15px rgba(0,0,0,0.15)', maxHeight: 'calc(100vh - 30px)', overflowY: 'auto' }}>
           <h4 style={{ marginTop: 0, borderBottom: '2px solid #28a745', paddingBottom: '5px' }}>図面設定</h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>

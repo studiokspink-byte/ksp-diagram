@@ -125,3 +125,15 @@ export function edgeEndpoints({ sourceX, sourceY, targetX, targetY, sourceNode, 
     ty: tPoint ? tPoint.y : targetY,
   };
 }
+
+// 機材ノードは 1 つのポートに対して可視の target ハンドル（`-t-`）と
+// 不可視の source ハンドル（`-s-`）が同じ位置に重なっている。
+// 接続の始点・終点がどちらに吸着しても保存する ID を役割ごとに揃える。
+export function normalizeDeviceHandle(nodeType, handleId, role) {
+  if (nodeType !== 'device' || typeof handleId !== 'string') return handleId;
+  const m = handleId.match(/^(in|out)-(t|s)-(\d+)$/);
+  if (!m) return handleId;
+  const [, kind, , index] = m;
+  const suffix = role === 'source' ? 's' : 't';
+  return `${kind}-${suffix}-${index}`;
+}
